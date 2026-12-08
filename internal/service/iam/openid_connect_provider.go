@@ -318,7 +318,7 @@ func expandOIDCContextProvider(raw []any) *awstypes.ContextProvider {
 	if v := m["subject_type_source_key"].(string); v != "" { result.SubjectTypeSourceKey = aws.String(v) }
 	for _, item := range m["key_definition"].(*schema.Set).List() {
 		k := item.(map[string]any)
-		result.KeyDefinitionList = append(result.KeyDefinitionList, awstypes.ContextKeyDefinition{
+		result.KeyDefinitionList = append(result.KeyDefinitionList, awstypes.ContextProviderKeyDefinition{
 			SourceKey: aws.String(k["source_key"].(string)),
 			TargetKey: aws.String(k["target_key"].(string)),
 		})
