@@ -43,6 +43,20 @@ func resourceOpenIDConnectProvider() *schema.Resource {
 					Type:     schema.TypeString,
 					Computed: true,
 				},
+				"context_provider": {
+					Type: schema.TypeList,
+					Optional: true,
+					MaxItems: 1,
+					Elem: &schema.Resource{Schema: map[string]*schema.Schema{
+						"subject_source_key": {Type: schema.TypeString, Required: true, ValidateFunc: validation.StringIsNotEmpty},
+						"subject_type_value": {Type: schema.TypeString, Optional: true, ExactlyOneOf: []string{"context_provider.0.subject_type_value", "context_provider.0.subject_type_source_key"}, ValidateFunc: validation.StringIsNotEmpty},
+						"subject_type_source_key": {Type: schema.TypeString, Optional: true, ExactlyOneOf: []string{"context_provider.0.subject_type_value", "context_provider.0.subject_type_source_key"}, ValidateFunc: validation.StringIsNotEmpty},
+						"key_definition": {Type: schema.TypeSet, Optional: true, MaxItems: 10, Elem: &schema.Resource{Schema: map[string]*schema.Schema{
+							"source_key": {Type: schema.TypeString, Required: true, ValidateFunc: validation.StringIsNotEmpty},
+							"target_key": {Type: schema.TypeString, Required: true, ValidateFunc: validation.StringIsNotEmpty},
+						}}},
+					}},
+				},
 				"client_id_list": {
 					Type:     schema.TypeSet,
 					Required: true,
@@ -86,6 +100,10 @@ func resourceOpenIDConnectProviderCreate(ctx context.Context, d *schema.Resource
 
 	if v, ok := d.GetOk("thumbprint_list"); ok {
 		input.ThumbprintList = flex.ExpandStringValueList(v.([]any))
+	}
+
+	if v, ok := d.GetOk("context_provider"); ok {
+		input.ContextProvider = expandOIDCContextProvider(v.([]any))
 	}
 
 	output, err := conn.CreateOpenIDConnectProvider(ctx, input)
@@ -144,6 +162,7 @@ func resourceOpenIDConnectProviderRead(ctx context.Context, d *schema.ResourceDa
 
 func resourceOpenIDConnectProviderFlatten(ctx context.Context, provider *iam.GetOpenIDConnectProviderOutput, d *schema.ResourceData) {
 	d.Set(names.AttrARN, d.Id())
+	d.Set("context_provider", flattenOIDCContextProvider(provider.ContextProvider))
 	d.Set("client_id_list", provider.ClientIDList)
 	d.Set("thumbprint_list", provider.ThumbprintList)
 	d.Set(names.AttrURL, provider.Url)
@@ -154,6 +173,18 @@ func resourceOpenIDConnectProviderFlatten(ctx context.Context, provider *iam.Get
 func resourceOpenIDConnectProviderUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
 	var diags diag.Diagnostics
 	conn := meta.(*conns.AWSClient).IAMClient(ctx)
+
+	if d.HasChange("context_provider") {
+		input := &iam.UpdateOpenIDConnectProviderInput{OpenIDConnectProviderArn: aws.String(d.Id())}
+		if v, ok := d.GetOk("context_provider"); ok {
+			input.ContextProvider = expandOIDCContextProvider(v.([]any))
+		} else {
+			input.RemoveContextProvider = aws.Bool(true)
+		}
+		if _, err := conn.UpdateOpenIDConnectProvider(ctx, input); err != nil {
+			return sdkdiag.AppendErrorf(diags, "updating IAM OIDC Provider (%s) context provider: %s", d.Id(), err)
+		}
+	}
 
 	if d.HasChange("thumbprint_list") {
 		if v := d.Get("thumbprint_list").([]any); len(v) > 0 {
@@ -277,4 +308,34 @@ func openIDConnectProviderTags(ctx context.Context, conn *iam.Client, identifier
 	}
 
 	return output, nil
+}
+
+func expandOIDCContextProvider(raw []any) *awstypes.ContextProvider {
+	if len(raw) == 0 || raw[0] == nil { return nil }
+	m := raw[0].(map[string]any)
+	result := &awstypes.ContextProvider{SubjectSourceKey: aws.String(m["subject_source_key"].(string))}
+	if v := m["subject_type_value"].(string); v != "" { result.SubjectTypeValue = aws.String(v) }
+	if v := m["subject_type_source_key"].(string); v != "" { result.SubjectTypeSourceKey = aws.String(v) }
+	for _, item := range m["key_definition"].(*schema.Set).List() {
+		k := item.(map[string]any)
+		result.KeyDefinitionList = append(result.KeyDefinitionList, awstypes.ContextKeyDefinition{
+			SourceKey: aws.String(k["source_key"].(string)),
+			TargetKey: aws.String(k["target_key"].(string)),
+		})
+	}
+	return result
+}
+
+func flattenOIDCContextProvider(v *awstypes.ContextProvider) []any {
+	if v == nil { return nil }
+	keys := make([]any, 0, len(v.KeyDefinitionList))
+	for _, k := range v.KeyDefinitionList {
+		keys = append(keys, map[string]any{"source_key": aws.ToString(k.SourceKey), "target_key": aws.ToString(k.TargetKey)})
+	}
+	return []any{map[string]any{
+		"subject_source_key": aws.ToString(v.SubjectSourceKey),
+		"subject_type_value": aws.ToString(v.SubjectTypeValue),
+		"subject_type_source_key": aws.ToString(v.SubjectTypeSourceKey),
+		"key_definition": keys,
+	}}
 }
